@@ -2092,8 +2092,14 @@ def test_rebuild_refuses_loss_from_failed_source(tmp_path, monkeypatch, no_clust
 
     ok = _rebuild_code(tmp_path, force=False, no_cluster=no_cluster)
 
-    assert ok is False
-    assert json.loads(graph_path.read_text(encoding="utf-8")) == existing
+    # The failed file is not treated as rebuilt: reconcile keeps its last good
+    # AST layer, so the write goes through without losing it, and the healthy
+    # file is still refreshed (it used to be blocked along with the loss).
+    assert ok is True
+    written = json.loads(graph_path.read_text(encoding="utf-8"))["nodes"]
+    sql_ids = {n["id"] for n in written if n.get("source_file") == "schema.sql"}
+    assert sql_ids == {n["id"] for n in existing_nodes if n["source_file"] == "schema.sql"}
+    assert any(n.get("source_file") == "app.py" for n in written)
 
 
 def test_check_shrink_allows_growth():

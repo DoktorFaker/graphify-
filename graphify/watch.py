@@ -1414,8 +1414,16 @@ def _reconcile_existing_graph(
     deleted_source_identities: set[str],
     is_ignored_always: Callable[[Path], bool] | None = None,
     is_ignored_full: Callable[[Path], bool] | None = None,
+    failed_sources: "set[str] | frozenset[str]" = frozenset(),
 ) -> tuple[dict, dict]:
     """Merge fresh extraction with preserved graph entries and evict stale sources.
+
+    ``failed_sources`` are extract targets whose extraction failed this run
+    (``extract()``'s ``failed_sources``). ``extract()`` blanks their payload, so
+    they are not treated as rebuilt: their previous AST nodes and edges are
+    preserved until a later run extracts them successfully. Otherwise the last
+    good graph for a file that stopped parsing was evicted, and the shrink guard
+    missed the loss whenever other files grew by at least as many nodes.
 
     ``is_ignored_always``/``is_ignored_full`` (#2495) report whether a LIVE
     ignore rule matches a path, mirroring the detect() call that produced
@@ -1474,6 +1482,13 @@ def _reconcile_existing_graph(
         }
         rebuilt_source_identities = {
             source_paths.absolute_identity(str(path), project_root) for path in extract_targets
+        }
+        # A target whose extraction failed produced nothing this run, so it does
+        # not own (and must not evict) the AST layer it had in the last good
+        # build. Fail closed: keep that layer until the file extracts again.
+        rebuilt_source_identities -= {
+            source_paths.absolute_identity(str(path), project_root)
+            for path in failed_sources
         }
         node_evicted_source_identities = set(deleted_source_identities)
         hyperedge_evicted_source_identities = set(deleted_source_identities)
@@ -3423,6 +3438,7 @@ def _rebuild_code(
                 deleted_source_identities=deleted_source_identities,
                 is_ignored_always=_ignored_always,
                 is_ignored_full=_ignored_full,
+                failed_sources=_failed_ast_sources,
             )
         except (RuntimeError, ValueError) as exc:
             # Existing graph present but unreadable — over the size cap
